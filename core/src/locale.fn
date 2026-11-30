@@ -1,0 +1,693 @@
+package sinty.locale
+
+import linux
+import std.bytes
+import std.env
+import std.format
+import std.fs
+import std.text
+import texts
+
+// Names the directory that holds the writable settings.
+fn StateDir() String {
+    "/var/lib/singularity"
+}
+
+// Lists the locale variables, in the order they are written.
+fn Keys() texts.List {
+    texts.Fields(
+        "LANG LANGUAGE LC_CTYPE LC_NUMERIC LC_TIME LC_COLLATE LC_MONETARY LC_MESSAGES " +
+        "LC_PAPER LC_NAME LC_ADDRESS LC_TELEPHONE LC_MEASUREMENT LC_IDENTIFICATION"
+    )
+}
+
+fn keyboardKeys() texts.List {
+    texts.Fields("KEYMAP KEYMAP_TOGGLE XKBLAYOUT XKBMODEL XKBVARIANT XKBOPTIONS")
+}
+
+// The keyboard of the console and of the desktop.
+struct Keyboard {
+    Keymap String
+    KeymapToggle String
+    Layout String
+    Model String
+    Variant String
+    Options String
+}
+
+// The settings of a system: where its files are, which locales it has
+// and how a console keymap is loaded.
+struct System {
+    // Names a directory to look for every file under; empty on a running
+    // system.
+    Root String
+    // Lists the installed locales instead of reading them from the
+    // system, when `Listed` is set.
+    Available texts.List
+    Listed bool
+    // Names the program that loads a console keymap; empty looks for
+    // `loadkeys`, and `-` loads nothing.
+    Loader String
+}
+
+// Creates the settings of the running system.
+fn NewSystem() System {
+    System { Root = "" Available = texts.NewList() Listed = false Loader = "" }
+}
+
+// The names and values read from a settings file, in the order read.
+struct settings {
+    names texts.List
+    values texts.List
+
+    fn get(self, name String) String {
+        var found = ""
+        var index = self.names.FindFrom(name, 0)
+        while index >= 0 {
+            found = self.values.At(index)
+            index = self.names.FindFrom(name, index + 1)
+        }
+        found
+    }
+
+    fn set(&self, name String, value String) void {
+        self.names.Append(text.Copy(name))
+        self.values.Append(text.Copy(value))
+    }
+}
+
+fn noSettings() settings {
+    settings { names = texts.NewList() values = texts.NewList() }
+}
+
+fn unquote(value String) String {
+    const size = text.ByteLen(value)
+    if size < 2 return text.Copy(value)
+    const first = texts.ByteAt(value, 0)
+    const quoted = (first == 34 || first == 39) && texts.ByteAt(value, size - 1) == first
+    if quoted return texts.Slice(value, 1, size - 1)
+    text.Copy(value)
+}
+
+fn parseSettings(path String) settings {
+    var out = noSettings()
+    const content = fs.ReadTextSync(path, 4194304) else {
+        return out
+    }
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const line = texts.Trim(lines.At(index))
+        index += 1
+        if line == "" || text.StartsWith(line, "#") continue
+        const halves = texts.Cut(line, "=")
+        if !halves.Found continue
+        out.set(texts.Trim(halves.Before), unquote(texts.Trim(halves.After)))
+    }
+    out
+}
+
+fn exists(path String) bool {
+    const status = linux.Status(path)
+    match status {
+        Ok(found): true
+        Err(error): false
+    }
+}
+
+fn parentOf(path String) String {
+    const size = text.ByteLen(path)
+    var end = size
+    while end > 0 && texts.ByteAt(path, end - 1) != 47 {
+        end -= 1
+    }
+    if end <= 1 return "/"
+    texts.Slice(path, 0, end - 1)
+}
+
+fn makeDirectories(path String) bool {
+    if path == "" || path == "/" || exists(path) return true
+    if !makeDirectories(parentOf(path)) return false
+    const made = fs.CreateDirectory(path)
+    match made {
+        Ok: true
+        Err(error): exists(path)
+    }
+}
+
+// Writes a file so that a reader sees either the old content or the new:
+// a file beside it, flushed, then renamed over it.
+fn writeAtomic(path String, content String) Result<void, String> {
+    const directory = parentOf(path)
+    if !makeDirectories(directory) {
+        return .Err("mkdir " + directory + ": cannot create the directory")
+    }
+    const scratch = directory + "/.sinty-locale-" + format.U32(linux.Process())
+    const descriptor = linux.OpenToReplace(scratch) else error {
+        return .Err("open " + scratch + ": " + linux.Describe(error))
+    }
+    var written = true
+    if content != "" {
+        const put = linux.WriteSome(descriptor, bytes.FromText(content))
+        match put {
+            Ok(count): {
+                written = count == text.ByteLen(content)
+            }
+            Err(error): {
+                written = false
+            }
+        }
+    }
+    const moded = linux.ChangeDescriptorMode(descriptor, 420)
+    match moded {
+        Ok: {}
+        Err(error): {
+            written = false
+        }
+    }
+    linux.CloseDescriptor(descriptor)
+    const flushed = linux.SyncPath(scratch)
+    match flushed {
+        Ok: {}
+        Err(error): {
+            written = false
+        }
+    }
+    if !written {
+        discard fs.RemoveFile(scratch)
+        return .Err("write " + scratch + ": cannot keep the file")
+    }
+    fs.Replace(scratch, path) else {
+        discard fs.RemoveFile(scratch)
+        return .Err("rename " + scratch + " " + path + ": cannot replace the file")
+    }
+    .Ok
+}
+
+fn writeSettings(path String, values settings, order texts.List) Result<void, String> {
+    var content = ""
+    var index = 0
+    while index < order.Len() {
+        const key = order.At(index)
+        const value = values.get(key)
+        if value != "" {
+            content += key + "=" + value + "\n"
+        }
+        index += 1
+    }
+    writeAtomic(path, content)
+}
+
+// Lowers a codeset and drops its dashes, so that `UTF-8` and `utf8`
+// compare equal.
+fn normalize(name String) String {
+    const halves = texts.Cut(name, ".")
+    if halves.After == "" return text.Copy(halves.Before)
+    const parts = texts.Cut(halves.After, "@")
+    const codeset = texts.Lower(texts.Replace(parts.Before, "-", ""))
+    if parts.After != "" return halves.Before + "." + codeset + "@" + parts.After
+    halves.Before + "." + codeset
+}
+
+fn littleAt(data bytes.Bytes, offset u64, size u64) Option<u64> {
+    if offset + 4 > size return .None
+    var value u64 = 0
+    var index u64 = 0
+    while index < 4 {
+        const part = data.At(offset + index)
+        match part {
+            Ok(found): {
+                value = value | (found << (index * 8))
+            }
+            Err(error): {
+                return .None
+            }
+        }
+        index += 1
+    }
+    .Some(value)
+}
+
+fn numberAt(data bytes.Bytes, offset u64, size u64) u64 {
+    const read = littleAt(data, offset, size)
+    match read {
+        Some(value): value
+        None: 0
+    }
+}
+
+fn readable(data bytes.Bytes, offset u64, size u64) bool {
+    offset + 4 <= size
+}
+
+// Returns the name that starts at an offset of a locale archive and ends
+// at the next NUL byte, or nothing when there is none.
+fn archiveName(data bytes.Bytes, offset u64, size u64) String {
+    var end = offset
+    var searching = true
+    while searching && end < size {
+        const code = data.At(end) else {
+            return ""
+        }
+        searching = code != 0
+        if searching {
+            end += 1
+        }
+    }
+    if searching || end == offset return ""
+    const part = data.Slice(offset, end) else {
+        return ""
+    }
+    const name = part.Text() else {
+        return ""
+    }
+    name
+}
+
+// Lists the locales a glibc locale archive holds, in the order of its
+// name table.
+fn ArchiveLocales(data bytes.Bytes) texts.List {
+    var names = texts.NewList()
+    const size = data.Len() else {
+        return names
+    }
+    if !readable(data, 0, size) || numberAt(data, 0, size) != 3724673289 return names
+    if !readable(data, 8, size) || !readable(data, 16, size) return names
+    const table = numberAt(data, 8, size)
+    const count = numberAt(data, 16, size)
+    var index u64 = 0
+    while index < count {
+        const entry = table + index * 12
+        index += 1
+        if !readable(data, entry + 4, size) return names
+        const offset = numberAt(data, entry + 4, size)
+        if offset == 0 || offset >= size continue
+        const name = archiveName(data, offset, size)
+        if name != "" {
+            names.Append($name)
+        }
+    }
+    names
+}
+
+fn utf8Codeset(rest String) bool {
+    texts.Lower(texts.Replace(rest, "-", "")) == "utf8"
+}
+
+// Tells why a text cannot be a keyboard field, or nothing when it can.
+fn keyboardProblem(name String, value String) String {
+    const size = text.ByteLen(value)
+    var index u64 = 0
+    while index < size {
+        const code = texts.ByteAt(value, index)
+        const letter = (code >= 97 && code <= 122) || (code >= 65 && code <= 90)
+        const digit = code >= 48 && code <= 57
+        const mark = text.Find("_-,:+()./", texts.Slice(value, index, index + 1))
+        const allowed = match mark {
+            Some(place): code < 128
+            None: false
+        }
+        if !letter && !digit && !allowed {
+            return name + " contains " + quotedRune(value, index)
+        }
+        index += 1
+    }
+    const dots = text.Find(value, "..")
+    const climbing = match dots {
+        Some(place): true
+        None: false
+    }
+    if climbing || text.StartsWith(value, "/") return name + " is not a name"
+    ""
+}
+
+// Writes the character that starts at an offset the way error messages
+// always showed it: between single quotes, with control characters
+// escaped.
+fn quotedRune(value String, offset u64) String {
+    const code = texts.ByteAt(value, offset)
+    if code == 39 return "'\\''"
+    if code == 92 return "'\\\\'"
+    if code == 9 return "'\\t'"
+    if code == 10 return "'\\n'"
+    if code == 13 return "'\\r'"
+    if code < 32 || code == 127 {
+        const digits = "0123456789abcdef"
+        return "'\\x" + texts.Slice(digits, code >> 4, (code >> 4) + 1) +
+            texts.Slice(digits, code & 15, (code & 15) + 1) + "'"
+    }
+    var width u64 = 1
+    if code >= 240 {
+        width = 4
+    }
+    if code >= 224 && code < 240 {
+        width = 3
+    }
+    if code >= 192 && code < 224 {
+        width = 2
+    }
+    "'" + texts.Slice(value, offset, offset + width) + "'"
+}
+
+fn languageProblem(value String) String {
+    const size = text.ByteLen(value)
+    var index u64 = 0
+    while index < size {
+        const code = texts.ByteAt(value, index)
+        const letter = (code >= 97 && code <= 122) || (code >= 65 && code <= 90)
+        if !letter && code != 95 && code != 58 && code != 64 {
+            return "LANGUAGE contains " + quotedRune(value, index)
+        }
+        index += 1
+    }
+    ""
+}
+
+// Writes a text between double quotes with what is inside escaped, the
+// way error messages always showed a refused value.
+fn Quoted(value String) String {
+    var out = "\""
+    const size = text.ByteLen(value)
+    var start u64 = 0
+    var index u64 = 0
+    while index < size {
+        const code = texts.ByteAt(value, index)
+        var escape = ""
+        if code == 34 {
+            escape = "\\\""
+        }
+        if code == 92 {
+            escape = "\\\\"
+        }
+        if code == 10 {
+            escape = "\\n"
+        }
+        if code == 9 {
+            escape = "\\t"
+        }
+        if code == 13 {
+            escape = "\\r"
+        }
+        if escape != "" {
+            out += texts.Slice(value, start, index) + escape
+            start = index + 1
+        }
+        index += 1
+    }
+    out + texts.Slice(value, start, size) + "\""
+}
+
+fn lookPath(name String) String {
+    var directories = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    const configured = env.Get("PATH")
+    match configured {
+        Ok(found): match found {
+            Some(value): {
+                directories = value
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    const list = texts.Split(directories, 58)
+    var index = 0
+    while index < list.Len() {
+        const candidate = list.At(index) + "/" + name
+        index += 1
+        const status = linux.Status(candidate)
+        match status {
+            Ok(found): {
+                if found.IsRegular() && found.IsExecutable() return candidate
+            }
+            Err(error): {}
+        }
+    }
+    ""
+}
+
+methods System {
+    fn path(self, name String) String {
+        if self.Root == "" return text.Copy(name)
+        self.Root + name
+    }
+
+    // Names the file that holds the system locale.
+    fn LocaleFile(self) String {
+        self.path(StateDir() + "/locale.conf")
+    }
+
+    // Names the file that holds the keyboard.
+    fn KeyboardFile(self) String {
+        self.path(StateDir() + "/vconsole.conf")
+    }
+
+    fn read(self, state String, fallback String) settings {
+        if exists(state) return parseSettings(state)
+        parseSettings(self.path(fallback))
+    }
+
+    // Returns the system locale as `NAME=value` entries, in the order of
+    // `Keys`.
+    fn Locale(self) texts.List {
+        const values = self.read(self.LocaleFile(), "/etc/locale.conf")
+        const keys = Keys()
+        var out = texts.NewList()
+        var index = 0
+        while index < keys.Len() {
+            const value = values.get(keys.At(index))
+            if value != "" {
+                out.Append(keys.At(index) + "=" + value)
+            }
+            index += 1
+        }
+        out
+    }
+
+    fn installed(self) texts.List {
+        var list = texts.NewList()
+        const directory = self.path("/usr/lib/locale")
+        const archive = linux.ReadRange(directory + "/locale-archive", 0, linux.MaxRange())
+        match archive {
+            Ok(data): {
+                const names = ArchiveLocales(data)
+                var index = 0
+                while index < names.Len() {
+                    list.Append(names.At(index))
+                    index += 1
+                }
+            }
+            Err(error): {}
+        }
+        const entries = childNames(directory).Sorted()
+        var index = 0
+        while index < entries.Len() {
+            const name = entries.At(index)
+            index += 1
+            const status = linux.LinkStatus(directory + "/" + name)
+            const isDirectory = match status {
+                Ok(found): found.IsDirectory()
+                Err(error): false
+            }
+            if isDirectory && exists(directory + "/" + name + "/LC_CTYPE") {
+                list.Append($name)
+            }
+        }
+        list
+    }
+
+    fn available(self) texts.List {
+        if self.Listed return self.Available.Without("\0")
+        self.installed()
+    }
+
+    // Lists the installed locales, sorted, with UTF-8 written the usual
+    // way and without the built-in C and POSIX ones.
+    fn ListLocales(self) texts.List {
+        var out = texts.NewList()
+        const all = self.available()
+        var index = 0
+        while index < all.Len() {
+            const locale = all.At(index)
+            index += 1
+            if locale == "C" || locale == "POSIX" || text.StartsWith(locale, "C.") continue
+            const halves = texts.Cut(locale, ".")
+            var name = text.Copy(locale)
+            if utf8Codeset(halves.After) {
+                name = halves.Before + ".UTF-8"
+            }
+            if !out.Contains(name) {
+                out.Append($name)
+            }
+        }
+        out.Sorted()
+    }
+
+    fn localeProblem(self, name String) String {
+        if name == "C" || name == "POSIX" || normalize(name) == "C.utf8" return ""
+        const wanted = normalize(name)
+        const all = self.available()
+        var index = 0
+        while index < all.Len() {
+            if normalize(all.At(index)) == wanted return ""
+            index += 1
+        }
+        "locale " + Quoted(name) + " is not installed"
+    }
+
+    // Sets the system locale from `NAME=value` entries. An entry with no
+    // value clears its variable; no entry with a value clears them all.
+    fn SetLocale(self, assignments texts.List) Result<void, String> {
+        var values = noSettings()
+        const keys = Keys()
+        var index = 0
+        while index < assignments.Len() {
+            const assignment = assignments.At(index)
+            index += 1
+            const halves = texts.Cut(assignment, "=")
+            if !halves.Found return .Err(Quoted(assignment) + " is not KEY=value")
+            if !keys.Contains(halves.Before) {
+                return .Err("unknown locale variable " + halves.Before)
+            }
+            if halves.After == "" continue
+            var problem = ""
+            if halves.Before == "LANGUAGE" {
+                problem = languageProblem(halves.After)
+            } else {
+                problem = self.localeProblem(halves.After)
+            }
+            if problem != "" return .Err(problem)
+            values.set(halves.Before, halves.After)
+        }
+        if values.names.Len() == 0 {
+            if !exists(self.LocaleFile()) return .Ok
+            fs.RemoveFile(self.LocaleFile()) else {
+                return .Err("remove " + self.LocaleFile() + ": cannot remove the file")
+            }
+            return .Ok
+        }
+        writeSettings(self.LocaleFile(), values, keys)
+    }
+
+    // Returns the keyboard of the console and of the desktop.
+    fn Keyboard(self) Keyboard {
+        const values = self.read(self.KeyboardFile(), "/etc/vconsole.conf")
+        Keyboard {
+            Keymap = values.get("KEYMAP")
+            KeymapToggle = values.get("KEYMAP_TOGGLE")
+            Layout = values.get("XKBLAYOUT")
+            Model = values.get("XKBMODEL")
+            Variant = values.get("XKBVARIANT")
+            Options = values.get("XKBOPTIONS")
+        }
+    }
+
+    fn setKeyboard(self, keyboard Keyboard) Result<void, String> {
+        var problem = keyboardProblem("keymap", keyboard.Keymap)
+        if problem == "" {
+            problem = keyboardProblem("toggle keymap", keyboard.KeymapToggle)
+        }
+        if problem == "" {
+            problem = keyboardProblem("layout", keyboard.Layout)
+        }
+        if problem == "" {
+            problem = keyboardProblem("model", keyboard.Model)
+        }
+        if problem == "" {
+            problem = keyboardProblem("variant", keyboard.Variant)
+        }
+        if problem == "" {
+            problem = keyboardProblem("options", keyboard.Options)
+        }
+        if problem != "" return .Err(problem)
+        var values = noSettings()
+        values.set("KEYMAP", keyboard.Keymap)
+        values.set("KEYMAP_TOGGLE", keyboard.KeymapToggle)
+        values.set("XKBLAYOUT", keyboard.Layout)
+        values.set("XKBMODEL", keyboard.Model)
+        values.set("XKBVARIANT", keyboard.Variant)
+        values.set("XKBOPTIONS", keyboard.Options)
+        writeSettings(self.KeyboardFile(), values, keyboardKeys())
+    }
+
+    fn loadKeys(self, keymap String) void {
+        if self.Loader == "-" return
+        var program = text.Copy(self.Loader)
+        if program == "" {
+            program = lookPath("loadkeys")
+        }
+        if program == "" return
+        // A keymap that does not load leaves the console as it was; the
+        // setting is kept all the same.
+        discard linux.RunFed(program, program + "\0" + keymap + "\0", bytes.FromText(""), 4096)
+    }
+
+    // Sets the console keymap and its toggle. `convert` gives the desktop
+    // the same layout.
+    fn SetConsoleKeyboard(self, keymap String, toggle String, convert bool) Result<void, String> {
+        var keyboard = self.Keyboard()
+        keyboard.Keymap = text.Copy(keymap)
+        keyboard.KeymapToggle = text.Copy(toggle)
+        if convert {
+            keyboard.Layout = text.Copy(keymap)
+            keyboard.Variant = ""
+        }
+        self.setKeyboard(keyboard) else reason {
+            return .Err(reason)
+        }
+        if keymap != "" {
+            self.loadKeys(keymap)
+        }
+        .Ok
+    }
+
+    // Sets the desktop keyboard. `convert` gives the console the first
+    // layout as its keymap.
+    fn SetX11Keyboard(
+        self,
+        layout String,
+        model String,
+        variant String,
+        options String,
+        convert bool
+    ) Result<void, String> {
+        var keyboard = self.Keyboard()
+        keyboard.Layout = text.Copy(layout)
+        keyboard.Model = text.Copy(model)
+        keyboard.Variant = text.Copy(variant)
+        keyboard.Options = text.Copy(options)
+        if convert {
+            const first = texts.Cut(layout, ",")
+            keyboard.Keymap = text.Copy(first.Before)
+        }
+        const loaded = text.Copy(keyboard.Keymap)
+        self.setKeyboard(keyboard) else reason {
+            return .Err(reason)
+        }
+        if convert && loaded != "" {
+            self.loadKeys(loaded)
+        }
+        .Ok
+    }
+}
+
+// Lists the entries of a directory, or nothing when it cannot be read.
+fn childNames(directory String) texts.List {
+    var names = texts.NewList()
+    const opened = fs.OpenDir(directory) else {
+        return names
+    }
+    var reader = opened
+    var more = true
+    while more {
+        const next = reader.Next() else {
+            return names
+        }
+        match next {
+            None: {
+                more = false
+            }
+            Some(name): names.Append(text.Copy(name))
+        }
+    }
+    names
+}

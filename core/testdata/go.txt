@@ -1,0 +1,77 @@
+archive two: ["it_IT.utf8" "en_US.utf8"]
+archive huge: ["it_IT.utf8"]
+archive short: []
+archive magic: []
+archive many: ["de_DE.utf8" "pt_BR.UTF-8" "ja_JP.eucjp" "C.utf8" "sr_RS.utf8@latin" "fr_FR"]
+locale: []
+list: ["de_DE.UTF-8" "en_US.UTF-8" "it_IT.UTF-8" "ja_JP.eucjp" "sr_RS.utf8@latin"]
+keyboard: "" "" "" "" "" ""
+set-locale ["LANG=it_IT.UTF-8" "LC_TIME=en_US.UTF-8" "LANGUAGE=it:en"]: <nil> file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+locale: ["LANG=it_IT.UTF-8" "LANGUAGE=it:en" "LC_TIME=en_US.UTF-8"]
+set-locale ["LANG=xx_YY.UTF-8"]: locale "xx_YY.UTF-8" is not installed file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+set-locale ["LC_TIME=xx_YY.UTF-8"]: locale "xx_YY.UTF-8" is not installed file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+set-locale ["FOO=en_US.UTF-8"]: unknown locale variable FOO file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+set-locale ["LANG"]: "LANG" is not KEY=value file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+set-locale ["LANG=en_US.UTF-8" "LANGUAGE=it;rm"]: LANGUAGE contains ';' file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+set-locale ["LANGUAGE=it en"]: LANGUAGE contains ' ' file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+set-locale ["LANGUAGE=it\ten"]: LANGUAGE contains '\t' file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+set-locale ["LANGUAGE=à"]: LANGUAGE contains 'à' file="LANG=it_IT.UTF-8\nLANGUAGE=it:en\nLC_TIME=en_US.UTF-8\n"
+set-locale ["LANG=sr_RS.UTF-8@latin"]: <nil> file="LANG=sr_RS.UTF-8@latin\n"
+set-locale ["LANG=ja_JP.EUC-JP" "LC_NAME="]: <nil> file="LANG=ja_JP.EUC-JP\n"
+locale: ["LANG=ja_JP.EUC-JP"]
+set-locale ["LANG=\"quoted\""]: locale "\"quoted\"" is not installed file="LANG=ja_JP.EUC-JP\n"
+set-locale ["LANG=C.UTF-8"]: <nil> file="LANG=C.UTF-8\n"
+set-locale ["LANG=POSIX" "LC_ALL=C"]: unknown locale variable LC_ALL file="LANG=C.UTF-8\n"
+set-locale ["LANG=" "LC_TIME="]: <nil> file=absent
+locale: []
+set-locale []: <nil> file=absent
+write etc/locale.conf
+locale: ["LANG=en_US.UTF-8" "LC_TIME=it_IT.UTF-8"]
+set-locale ["LC_PAPER=de_DE.utf8"]: <nil> file="LC_PAPER=de_DE.utf8\n"
+locale: ["LC_PAPER=de_DE.utf8"]
+remove var/lib/singularity/locale.conf
+locale: ["LANG=en_US.UTF-8" "LC_TIME=it_IT.UTF-8"]
+write var/lib/singularity/vconsole.conf
+keyboard: "us" "" "us" "" "" ""
+x11 ["it,us" "pc105" "" "grp:alt_shift_toggle" "true"]: <nil> loaded=["it"] file="KEYMAP=it\nXKBLAYOUT=it,us\nXKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+keyboard: "it" "" "it,us" "pc105" "" "grp:alt_shift_toggle"
+console ["de" "" "true"]: <nil> loaded=["de"] file="KEYMAP=de\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+keyboard: "de" "" "de" "pc105" "" "grp:alt_shift_toggle"
+console ["../../etc/shadow" "" "false"]: keymap is not a name loaded=[] file="KEYMAP=de\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+console ["/etc/x" "" "false"]: keymap is not a name loaded=[] file="KEYMAP=de\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+console ["us;reboot" "" "false"]: keymap contains ';' loaded=[] file="KEYMAP=de\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+console ["us\nKEYMAP=x" "" "false"]: keymap contains '\n' loaded=[] file="KEYMAP=de\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+console ["us" "bad toggle" "false"]: toggle keymap contains ' ' loaded=[] file="KEYMAP=de\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+console ["fr" "fr-latin9" "false"]: <nil> loaded=["fr"] file="KEYMAP=fr\nKEYMAP_TOGGLE=fr-latin9\nXKBLAYOUT=de\nXKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+keyboard: "fr" "fr-latin9" "de" "pc105" "" "grp:alt_shift_toggle"
+console ["" "" "true"]: <nil> loaded=[] file="XKBMODEL=pc105\nXKBOPTIONS=grp:alt_shift_toggle\n"
+keyboard: "" "" "" "pc105" "" "grp:alt_shift_toggle"
+x11 ["us" "pc104" "intl" "compose:ralt" "false"]: <nil> loaded=[] file="XKBLAYOUT=us\nXKBMODEL=pc104\nXKBVARIANT=intl\nXKBOPTIONS=compose:ralt\n"
+x11 ["us+inet(evdev)" "pc_105" "dvorak-l" "a:b,c:d" "true"]: <nil> loaded=["us+inet(evdev)"] file="KEYMAP=us+inet(evdev)\nXKBLAYOUT=us+inet(evdev)\nXKBMODEL=pc_105\nXKBVARIANT=dvorak-l\nXKBOPTIONS=a:b,c:d\n"
+x11 ["gb" "mödel" "" "" "true"]: model contains 'ö' loaded=[] file="KEYMAP=us+inet(evdev)\nXKBLAYOUT=us+inet(evdev)\nXKBMODEL=pc_105\nXKBVARIANT=dvorak-l\nXKBOPTIONS=a:b,c:d\n"
+x11 ["" "" "" "opt..ion" "true"]: options is not a name loaded=[] file="KEYMAP=us+inet(evdev)\nXKBLAYOUT=us+inet(evdev)\nXKBMODEL=pc_105\nXKBVARIANT=dvorak-l\nXKBOPTIONS=a:b,c:d\n"
+x11 ["ch,de" "" "" ".." "false"]: options is not a name loaded=[] file="KEYMAP=us+inet(evdev)\nXKBLAYOUT=us+inet(evdev)\nXKBMODEL=pc_105\nXKBVARIANT=dvorak-l\nXKBOPTIONS=a:b,c:d\n"
+keyboard: "us+inet(evdev)" "" "us+inet(evdev)" "pc_105" "dvorak-l" "a:b,c:d"
+remove var/lib/singularity/vconsole.conf
+write etc/vconsole.conf
+keyboard: "it" "" "it" "" "nodeadkeys" ""
+x11 ["se" "" "" "" "false"]: <nil> loaded=[] file="KEYMAP=it\nXKBLAYOUT=se\n"
+keyboard: "it" "" "se" "" "" ""
+use plain
+list: []
+set-locale ["LANG=it_IT.UTF-8"]: locale "it_IT.UTF-8" is not installed file=absent
+copy usr/lib/locale/locale-archive
+write usr/lib/locale/de_DE.utf8/LC_CTYPE
+write usr/lib/locale/empty_dir/placeholder
+write usr/lib/locale/plainfile
+list: ["de_DE.UTF-8" "en_US.UTF-8" "it_IT.UTF-8"]
+set-locale ["LANG=it_IT.UTF-8"]: <nil> file="LANG=it_IT.UTF-8\n"
+set-locale ["LANG=de_DE.UTF-8" "LC_TIME=en_US.utf8"]: <nil> file="LANG=de_DE.UTF-8\nLC_TIME=en_US.utf8\n"
+set-locale ["LANG=fr_FR.UTF-8"]: locale "fr_FR.UTF-8" is not installed file="LANG=de_DE.UTF-8\nLC_TIME=en_US.utf8\n"
+copy usr/lib/locale/locale-archive
+list: ["de_DE.UTF-8" "fr_FR" "ja_JP.eucjp" "pt_BR.UTF-8" "sr_RS.utf8@latin"]
+set-locale ["LANG=fr_FR"]: <nil> file="LANG=fr_FR\n"
+set-locale ["LANG=pt_BR.utf8" "LC_COLLATE=sr_RS.UTF-8@latin"]: <nil> file="LANG=pt_BR.utf8\nLC_COLLATE=sr_RS.UTF-8@latin\n"
+locale: ["LANG=pt_BR.utf8" "LC_COLLATE=sr_RS.UTF-8@latin"]
+copy usr/lib/locale/locale-archive
+list: ["de_DE.UTF-8"]

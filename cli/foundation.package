@@ -1,0 +1,8 @@
+format foundation.package/v1
+name sinty.localectl
+version 1.0.0
+language 1
+source src
+dependency sinty.locale 1.0.0 path ../core
+dependency linux ^0.1.8 registry foundation
+dependency texts ^0.1.0 registry foundation

@@ -1,0 +1,97 @@
+package sinty.localed
+
+import busservice
+import dbus
+import linux
+import sinty.locale
+import std.env
+import std.io
+
+fn fatal(message String) i32 {
+    // Nothing can be done about a standard error that is closed.
+    discard io.WriteStderrText("sinty-localed: " + message + "\n")
+    1
+}
+
+fn describe(error busservice.Error) String {
+    match error {
+        Closed: "connection closed"
+        Io: "cannot reach the bus"
+        Rejected: "the bus refused the request"
+        Protocol: "the bus sent an invalid message"
+        Invalid: "the message could not be written"
+    }
+}
+
+fn busSocket() String {
+    var address = "unix:path=/run/dbus/system_bus_socket"
+    const configured = env.Get("DBUS_SYSTEM_BUS_ADDRESS")
+    match configured {
+        Ok(found): match found {
+            Some(value): {
+                if value != "" {
+                    address = value
+                }
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    busservice.SocketPath(address, "/run/dbus/system_bus_socket")
+}
+
+// Connects to the system bus, trying again for a minute while it is not
+// there yet.
+fn connect() Result<own busservice.Bus, busservice.Error> {
+    var attempts = 0
+    while true {
+        const opened = busservice.Connect(busSocket())
+        match opened {
+            Ok(bus): {
+                return .Ok(bus)
+            }
+            Err(error): {
+                if attempts >= 300 return .Err(error)
+            }
+        }
+        attempts += 1
+        linux.Pause(200)
+    }
+    .Err(.Io)
+}
+
+fn main(args [String]) i32 {
+    const opened = connect()
+    var bus = match opened {
+        Ok(found): found
+        Err(error): {
+            return fatal("system bus: " + describe(error))
+        }
+    }
+    if !bus.HoldTermination() return fatal("cannot hold the termination signals")
+    const owned = bus.RequestName(busName(), dbus.DoNotQueue())
+    const primary = match owned {
+        Ok(reply): match reply {
+            PrimaryOwner: true
+            _: false
+        }
+        Err(error): {
+            return fatal("request name " + busName() + ": " + describe(error))
+        }
+    }
+    if !primary {
+        return fatal(busName() + " already owned (systemd-localed running?) - not starting")
+    }
+    const system = locale.NewSystem()
+    while true {
+        const arrived = bus.AwaitCall()
+        match arrived {
+            None: {
+                bus.Close()
+                return 0
+            }
+            Some(call): Serve(&bus, call, system)
+        }
+    }
+    0
+}

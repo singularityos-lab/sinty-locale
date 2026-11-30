@@ -1,0 +1,157 @@
+package sinty.localectl
+
+import linux
+import sinty.locale
+import std.io
+import std.text
+import texts
+
+fn say(content String) void {
+    // Nothing can be done about a standard output that is closed.
+    discard io.WriteStdoutText(content)
+}
+
+fn fail(message String) i32 {
+    // Nothing can be done about a standard error that is closed.
+    discard io.WriteStderrText("sinty-locale: " + message + "\n")
+    1
+}
+
+fn usage() String {
+    "sinty-locale - query and set the system language and keyboard on SintyOS\n\n" +
+        "Usage:\n" +
+        "  sinty-locale [status]                              show the locale and keyboard\n" +
+        "  sinty-locale list-locales                          list the installed locales\n" +
+        "  sinty-locale set-locale LANG=... [LC_TIME=...]     set the system locale (root)\n" +
+        "  sinty-locale set-keymap MAP [TOGGLEMAP]            set the console keymap (root)\n" +
+        "  sinty-locale set-x11-keymap LAYOUT [MODEL [VARIANT [OPTIONS]]]\n" +
+        "                                                     set the desktop keyboard (root)\n" +
+        "  sinty-locale --help\n\n" +
+        "set-keymap also sets the desktop layout to the same name, and set-x11-keymap\n" +
+        "sets the console keymap to the first layout, as localectl does. A locale that\n" +
+        "is not installed is refused.\n"
+}
+
+fn show(label String, value String) void {
+    var shown = text.Copy(value)
+    if shown == "" {
+        shown = "n/a"
+    }
+    say(texts.PadLeft(label, 16) + ": " + shown + "\n")
+}
+
+fn status(system locale.System) i32 {
+    const entries = system.Locale()
+    if entries.Len() == 0 {
+        show("System Locale", "n/a")
+    }
+    var index = 0
+    while index < entries.Len() {
+        var label = ""
+        if index == 0 {
+            label = "System Locale"
+        }
+        say(texts.PadLeft(label, 16) + ": " + entries.At(index) + "\n")
+        index += 1
+    }
+    const keyboard = system.Keyboard()
+    show("VC Keymap", keyboard.Keymap)
+    show("X11 Layout", keyboard.Layout)
+    if keyboard.Model != "" {
+        show("X11 Model", keyboard.Model)
+    }
+    if keyboard.Variant != "" {
+        show("X11 Variant", keyboard.Variant)
+    }
+    if keyboard.Options != "" {
+        show("X11 Options", keyboard.Options)
+    }
+    0
+}
+
+fn isRoot() bool {
+    linux.User() == 0
+}
+
+fn setLocale(system locale.System, arguments texts.List) i32 {
+    if arguments.Len() == 0 return fail("set-locale: expected LANG=... or a locale name")
+    if !isRoot() return fail("set-locale: must be run as root")
+    var assignments = texts.NewList()
+    var index = 0
+    while index < arguments.Len() {
+        var entry = arguments.At(index)
+        index += 1
+        if !texts.Cut(entry, "=").Found {
+            entry = "LANG=" + entry
+        }
+        assignments.Append($entry)
+    }
+    const set = system.SetLocale(assignments)
+    match set {
+        Ok: 0
+        Err(reason): fail("set-locale: " + reason)
+    }
+}
+
+fn setKeymap(system locale.System, arguments texts.List) i32 {
+    if arguments.Len() < 1 || arguments.Len() > 2 {
+        return fail("set-keymap: expected MAP [TOGGLEMAP]")
+    }
+    if !isRoot() return fail("set-keymap: must be run as root")
+    const set = system.SetConsoleKeyboard(arguments.At(0), arguments.At(1), true)
+    match set {
+        Ok: 0
+        Err(reason): fail("set-keymap: " + reason)
+    }
+}
+
+fn setX11Keymap(system locale.System, arguments texts.List) i32 {
+    if arguments.Len() < 1 || arguments.Len() > 4 {
+        return fail("set-x11-keymap: expected LAYOUT [MODEL [VARIANT [OPTIONS]]]")
+    }
+    if !isRoot() return fail("set-x11-keymap: must be run as root")
+    const set = system.SetX11Keyboard(
+        arguments.At(0),
+        arguments.At(1),
+        arguments.At(2),
+        arguments.At(3),
+        true
+    )
+    match set {
+        Ok: 0
+        Err(reason): fail("set-x11-keymap: " + reason)
+    }
+}
+
+fn main(args [String]) i32 {
+    var arguments = texts.NewList()
+    for value in args {
+        arguments.Append(value + "")
+    }
+    const system = locale.NewSystem()
+    if arguments.Len() == 0 return status(system)
+    const command = arguments.At(0)
+    const rest = arguments.WithoutAt(0)
+    if command == "-h" || command == "--help" || command == "help" {
+        say(usage())
+        return 0
+    }
+    if command == "status" return status(system)
+    if command == "list-locales" {
+        const locales = system.ListLocales()
+        var index = 0
+        while index < locales.Len() {
+            say(locales.At(index) + "\n")
+            index += 1
+        }
+        return 0
+    }
+    if command == "set-locale" return setLocale(system, rest)
+    if command == "set-keymap" return setKeymap(system, rest)
+    if command == "set-x11-keymap" return setX11Keymap(system, rest)
+    // Nothing can be done about a standard error that is closed.
+    discard io.WriteStderrText(
+        "sinty-locale: unknown command " + locale.Quoted(command) + "\n\n" + usage()
+    )
+    2
+}

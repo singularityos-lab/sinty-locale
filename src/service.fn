@@ -1,0 +1,287 @@
+package sinty.localed
+
+import busservice
+import dbus
+import sinty.locale
+import std.text
+import texts
+
+fn busName() String {
+    "org.freedesktop.locale1"
+}
+
+fn objectPath() String {
+    "/org/freedesktop/locale1"
+}
+
+fn propertiesName() String {
+    "org.freedesktop.DBus.Properties"
+}
+
+fn introspection() String {
+    var description = busservice.NewIntrospection(objectPath())
+    description.Introspectable()
+    description.Properties()
+    description.Interface(busName())
+    description.Method("SetLocale")
+    description.In("locale", "as")
+    description.In("interactive", "b")
+    description.Method("SetVConsoleKeyboard")
+    description.In("keymap", "s")
+    description.In("keymap_toggle", "s")
+    description.In("convert", "b")
+    description.In("interactive", "b")
+    description.Method("SetX11Keyboard")
+    description.In("layout", "s")
+    description.In("model", "s")
+    description.In("variant", "s")
+    description.In("options", "s")
+    description.In("convert", "b")
+    description.In("interactive", "b")
+    description.Property("Locale", "as", "read")
+    description.Property("VConsoleKeymap", "s", "read")
+    description.Property("VConsoleKeymapToggle", "s", "read")
+    description.Property("X11Layout", "s", "read")
+    description.Property("X11Model", "s", "read")
+    description.Property("X11Variant", "s", "read")
+    description.Property("X11Options", "s", "read")
+    description.Peer()
+    description.Text()
+}
+
+fn published(system locale.System) busservice.Values {
+    const keyboard = system.Keyboard()
+    const entries = system.Locale()
+    var items = ""
+    var index = 0
+    while index < entries.Len() {
+        items += entries.At(index) + "\n"
+        index += 1
+    }
+    var values = busservice.NoValues()
+    values.Texts("Locale", items)
+    values.Text("VConsoleKeymap", keyboard.Keymap)
+    values.Text("VConsoleKeymapToggle", keyboard.KeymapToggle)
+    values.Text("X11Layout", keyboard.Layout)
+    values.Text("X11Model", keyboard.Model)
+    values.Text("X11Variant", keyboard.Variant)
+    values.Text("X11Options", keyboard.Options)
+    values
+}
+
+fn named(call dbus.Message, error String, detail String) own dbus.Message {
+    dbus.NewFailure(call, "org.freedesktop.DBus.Error." + error, detail)
+}
+
+// Answers a call to the Properties interface.
+fn propertyReply(call dbus.Message, system locale.System) own dbus.Message {
+    const known = call.Member == "Get" || call.Member == "GetAll" || call.Member == "Set"
+    if !known return busservice.UnknownMethod(call)
+    const request = busservice.ReadPropertyRequest(call)
+    if !request.Valid return busservice.InvalidArguments(call)
+    if call.Member == "Set" return named(call, "PropertyReadOnly", request.Name)
+    if request.Interface != busName() {
+        return named(call, "UnknownInterface", request.Interface)
+    }
+    const values = published(system)
+    if call.Member == "GetAll" return busservice.ValuesReply(call, values)
+    const found = busservice.ValueReply(call, values, request.Name)
+    match found {
+        Some(reply): reply
+        None: named(call, "UnknownProperty", request.Name)
+    }
+}
+
+// What a method of the locale interface asks for.
+struct change {
+    // Lists the `NAME=value` entries of `SetLocale`.
+    entries texts.List
+    first String
+    second String
+    third String
+    fourth String
+    convert bool
+    interactive bool
+    valid bool
+}
+
+fn readChange(call dbus.Message) change {
+    var wanted = change {
+        entries = texts.NewList()
+        first = ""
+        second = ""
+        third = ""
+        fourth = ""
+        convert = false
+        interactive = false
+        valid = false
+    }
+    var expected = "asb"
+    if call.Member == "SetVConsoleKeyboard" {
+        expected = "ssbb"
+    }
+    if call.Member == "SetX11Keyboard" {
+        expected = "ssssbb"
+    }
+    if call.Signature != expected return wanted
+    const arguments = call.Arguments()
+    match arguments {
+        None: wanted
+        Some(decoder): {
+            var reader = decoder
+            if call.Member == "SetLocale" {
+                const end = reader.BeginArray(4)
+                while reader.More(end) {
+                    wanted.entries.Append(reader.String())
+                }
+                wanted.interactive = reader.Bool()
+                wanted.valid = !reader.Failed()
+                return wanted
+            }
+            wanted.first = reader.String()
+            wanted.second = reader.String()
+            if call.Member == "SetX11Keyboard" {
+                wanted.third = reader.String()
+                wanted.fourth = reader.String()
+            }
+            wanted.convert = reader.Bool()
+            wanted.interactive = reader.Bool()
+            wanted.valid = !reader.Failed()
+            wanted
+        }
+    }
+}
+
+fn changeMember(member String) bool {
+    member == "SetLocale" || member == "SetVConsoleKeyboard" || member == "SetX11Keyboard"
+}
+
+// What one change did: the reply, and the properties to announce.
+struct outcome {
+    reply own dbus.Message
+    changed String
+}
+
+fn perform(call dbus.Message, system locale.System, wanted change) Result<void, String> {
+    if call.Member == "SetLocale" return system.SetLocale(wanted.entries)
+    if call.Member == "SetVConsoleKeyboard" {
+        return system.SetConsoleKeyboard(wanted.first, wanted.second, wanted.convert)
+    }
+    system.SetX11Keyboard(
+        wanted.first,
+        wanted.second,
+        wanted.third,
+        wanted.fourth,
+        wanted.convert
+    )
+}
+
+fn announced(member String) String {
+    if member == "SetLocale" return "Locale"
+    if member == "SetVConsoleKeyboard" {
+        return "VConsoleKeymap VConsoleKeymapToggle X11Layout X11Variant"
+    }
+    "X11Layout X11Model X11Variant X11Options VConsoleKeymap"
+}
+
+fn applyChange(call dbus.Message, system locale.System, wanted change) outcome {
+    const result = perform(call, system, wanted)
+    match result {
+        Ok: outcome { reply = dbus.NewReturn(call) changed = announced(call.Member) }
+        Err(reason): outcome { reply = busservice.Refused(call, reason) changed = "" }
+    }
+}
+
+fn permission(member String) String {
+    if member == "SetLocale" return "org.freedesktop.locale1.set-locale"
+    "org.freedesktop.locale1.set-keyboard"
+}
+
+// Serves one change: checks the caller, applies it, announces what
+// changed and answers.
+fn serveChange(&bus busservice.Bus, call dbus.Message, system locale.System) void {
+    const wanted = readChange(call)
+    if !wanted.valid {
+        answer(&bus, call, busservice.InvalidArguments(call))
+        return
+    }
+    const authority = busservice.SystemAuthority()
+    const verdict = authority.Check(&bus, call.Sender, permission(call.Member), wanted.interactive)
+    const allowed = match verdict {
+        Allowed: true
+        Denied: false
+        Unknown: false
+    }
+    if !allowed {
+        answer(&bus, call, busservice.Denied(call, "not authorized"))
+        return
+    }
+    const done = applyChange(call, system, wanted)
+    const outcome { reply changed } = done
+    if changed != "" {
+        const values = published(system).Only(changed)
+        // Nobody may be listening; the change is made all the same.
+        discard bus.Send(busservice.ChangedSignal(objectPath(), busName(), values))
+    }
+    answer(&bus, call, $reply)
+}
+
+fn answer(&bus busservice.Bus, call dbus.Message, $reply own dbus.Message) void {
+    if call.NoReply return
+    // A caller that went away needs no answer.
+    discard bus.Send($reply)
+}
+
+fn introspectReply(call dbus.Message) own dbus.Message {
+    if call.Member != "Introspect" return busservice.UnknownMethod(call)
+    if call.Path == objectPath() return busservice.TextReply(call, introspection())
+    busservice.TextReply(call, busservice.ParentNode(call.Path, objectPath()))
+}
+
+// Tells where a call goes: `peer`, `introspect`, `properties`, `change`,
+// or the error to send back when it goes nowhere.
+fn route(call dbus.Message) String {
+    const interface = text.Copy(call.Interface)
+    const member = text.Copy(call.Member)
+    if interface == "org.freedesktop.DBus.Peer" return "peer"
+    if interface == "org.freedesktop.DBus.Introspectable" return "introspect"
+    const here = call.Path == objectPath()
+    if interface == "" {
+        if member == "Introspect" return "introspect"
+        if member == "Ping" || member == "GetMachineId" return "peer"
+        if here && changeMember(member) return "change"
+        if here && (member == "Get" || member == "GetAll" || member == "Set") return "properties"
+        return "unknown-method"
+    }
+    if here && interface == propertiesName() return "properties"
+    if !here || interface != busName() return "unknown-interface"
+    if changeMember(member) return "change"
+    "unknown-method"
+}
+
+// Serves one call.
+fn Serve(&bus busservice.Bus, call dbus.Message, system locale.System) void {
+    const where = route(call)
+    if where == "change" {
+        serveChange(&bus, call, system)
+        return
+    }
+    if where == "peer" {
+        const id = text.Copy(bus.ServerID)
+        answer(&bus, call, busservice.PeerReply(call, id))
+        return
+    }
+    if where == "introspect" {
+        answer(&bus, call, introspectReply(call))
+        return
+    }
+    if where == "properties" {
+        answer(&bus, call, propertyReply(call, system))
+        return
+    }
+    if where == "unknown-interface" {
+        answer(&bus, call, busservice.UnknownInterface(call))
+        return
+    }
+    answer(&bus, call, busservice.UnknownMethod(call))
+}

@@ -1,0 +1,215 @@
+package sinty.locale
+
+import linux
+import std.env
+import std.fs
+import std.text
+import texts
+
+fn scratchRoot() String {
+    const configured = env.Get("TMPDIR") else {
+        return "/tmp"
+    }
+    match configured {
+        None: "/tmp"
+        Some(path): text.Copy(path)
+    }
+}
+
+// Writes a list the way the reference prints one: quoted texts between
+// brackets.
+fn listText(list texts.List) String {
+    var out = "["
+    var index = 0
+    while index < list.Len() {
+        if index > 0 {
+            out += " "
+        }
+        out += Quoted(list.At(index))
+        index += 1
+    }
+    out + "]"
+}
+
+fn fileText(path String) String {
+    const content = fs.ReadTextSync(path, 1048576) else {
+        return "absent"
+    }
+    Quoted(content)
+}
+
+fn outcome(result Result<void, String>, root String) String {
+    match result {
+        Ok: "<nil>"
+        Err(reason): texts.Replace(reason, root, "%r")
+    }
+}
+
+fn unescaped(value String) String {
+    texts.Replace(texts.Replace(value, "\\n", "\n"), "\\t", "\t")
+}
+
+// Returns what the stand-in keymap loader recorded and forgets it.
+fn loadedText(log String) String {
+    const content = fs.ReadTextSync(log, 65536) else {
+        return "[]"
+    }
+    discard fs.RemoveFile(log)
+    listText(texts.Lines(content))
+}
+
+fn archiveLine(name String) String {
+    const data = linux.ReadRange("testdata/archive-" + name + ".bin", 0, 1048576) else {
+        panic("no archive")
+    }
+    "archive " + name + ": " + listText(ArchiveLocales(data)) + "\n"
+}
+
+fn listedSystem(root String, loader String) System {
+    System {
+        Root = text.Copy(root)
+        Available = texts.Fields(
+            "C C.utf8 POSIX en_US.utf8 it_IT.utf8 de_DE.utf8 sr_RS.utf8@latin ja_JP.eucjp " +
+            "en_US.UTF-8"
+        )
+        Listed = true
+        Loader = text.Copy(loader)
+    }
+}
+
+fn plainSystem(root String, loader String) System {
+    System {
+        Root = text.Copy(root)
+        Available = texts.NewList()
+        Listed = false
+        Loader = text.Copy(loader)
+    }
+}
+
+fn makeParents(path String) void {
+    expect(makeDirectories(parentOf(path)))
+}
+
+fn runStep(system System, fields texts.List, root String, log String) String {
+    const verb = fields.At(0)
+    const rest = fields.WithoutAt(0)
+    if verb == "write" {
+        makeParents(root + "/" + fields.At(1))
+        const written = fs.WriteTextAtomic(root + "/" + fields.At(1), fields.At(2), 1048576)
+        match written {
+            Ok: {}
+            Err(error): panic("cannot write")
+        }
+        return "write " + fields.At(1) + "\n"
+    }
+    if verb == "copy" {
+        makeParents(root + "/" + fields.At(2))
+        const data = linux.ReadRange("testdata/" + fields.At(1), 0, 1048576) else {
+            panic("cannot read the file to copy")
+        }
+        linux.WriteWhole(root + "/" + fields.At(2), data) else {
+            panic("cannot copy")
+        }
+        return "copy " + fields.At(2) + "\n"
+    }
+    if verb == "remove" {
+        discard fs.RemoveTree(root + "/" + fields.At(1), 64, 8)
+        discard fs.RemoveFile(root + "/" + fields.At(1))
+        return "remove " + fields.At(1) + "\n"
+    }
+    if verb == "locale" return "locale: " + listText(system.Locale()) + "\n"
+    if verb == "list" return "list: " + listText(system.ListLocales()) + "\n"
+    if verb == "keyboard" {
+        const keyboard = system.Keyboard()
+        return "keyboard: " + Quoted(keyboard.Keymap) + " " + Quoted(keyboard.KeymapToggle) + " " +
+            Quoted(keyboard.Layout) + " " + Quoted(keyboard.Model) + " " +
+            Quoted(keyboard.Variant) + " " + Quoted(keyboard.Options) + "\n"
+    }
+    if verb == "set-locale" {
+        const result = system.SetLocale(rest)
+        return "set-locale " + listText(rest) + ": " + outcome(result, root) + " file=" +
+            fileText(system.LocaleFile()) + "\n"
+    }
+    if verb == "console" {
+        const result = system.SetConsoleKeyboard(fields.At(1), fields.At(2), fields.At(3) == "true")
+        return "console " + listText(rest) + ": " + outcome(result, root) + " loaded=" +
+            loadedText(log) + " file=" + fileText(system.KeyboardFile()) + "\n"
+    }
+    if verb == "x11" {
+        const result = system.SetX11Keyboard(
+            fields.At(1),
+            fields.At(2),
+            fields.At(3),
+            fields.At(4),
+            fields.At(5) == "true"
+        )
+        return "x11 " + listText(rest) + ": " + outcome(result, root) + " loaded=" +
+            loadedText(log) + " file=" + fileText(system.KeyboardFile()) + "\n"
+    }
+    ""
+}
+
+test "the settings are read, checked and written as the reference does" {
+    const wanted = fs.ReadTextSync("testdata/go.txt", 4194304) else {
+        panic("no reference")
+    }
+    const script = fs.ReadTextSync("testdata/script.txt", 1048576) else {
+        panic("no script")
+    }
+    const scratch = fs.CreateTempDirectory(scratchRoot(), "sinty-locale-") else {
+        panic("no scratch directory")
+    }
+    const root = scratch + "/root"
+    expect(makeDirectories(root))
+    const log = scratch + "/loaded"
+    const loader = scratch + "/loader.sh"
+    const made = fs.WriteTextAtomic(
+        loader,
+        "#!/bin/sh\necho \"$1\" >> '" + log + "'\n",
+        4096
+    )
+    match made {
+        Ok: {}
+        Err(error): panic("cannot write the loader")
+    }
+    linux.ChangeMode(loader, 493) else {
+        panic("cannot make the loader runnable")
+    }
+    var out = archiveLine("two") + archiveLine("huge") + archiveLine("short") +
+        archiveLine("magic") + archiveLine("many")
+    var listed = true
+    const steps = texts.Lines(script)
+    var index = 0
+    while index < steps.Len() {
+        const raw = texts.Split(steps.At(index), 124)
+        index += 1
+        var fields = texts.NewList()
+        var place = 0
+        while place < raw.Len() {
+            fields.Append(unescaped(raw.At(place)))
+            place += 1
+        }
+        if fields.At(0) == "use" {
+            listed = fields.At(1) == "listed"
+            out += "use " + fields.At(1) + "\n"
+            continue
+        }
+        if listed {
+            out += runStep(listedSystem(root, loader), fields, root, log)
+        } else {
+            out += runStep(plainSystem(root, loader), fields, root, log)
+        }
+    }
+    const keep = env.Get("LOCALE_OUT")
+    match keep {
+        Ok(found): match found {
+            Some(path): {
+                discard fs.WriteTextAtomic(path, out, 4194304)
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    discard fs.RemoveTree(scratch, 256, 12)
+    expect(out == wanted)
+}
