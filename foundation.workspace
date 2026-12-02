@@ -1,0 +1,4 @@
+format foundation.workspace/v1
+member core core library
+member sinty-locale sinty-locale
+member sinty-localed sinty-localed

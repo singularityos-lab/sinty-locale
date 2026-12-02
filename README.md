@@ -69,7 +69,7 @@ Packaging files (bus policy, activation file, unit) are in `packaging/`.
 
 ## Build
 
-    make build            # ./sinty-locale and ./sinty-localed
+    make build            # build/sinty-locale and build/sinty-localed
     make test
     make check            # formatting and lint
 
