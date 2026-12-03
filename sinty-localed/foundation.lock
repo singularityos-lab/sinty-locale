@@ -1,13 +1,20 @@
 format foundation.lock/v1
 root sinty.localed 1.0.0
 target linux
-package busservice 0.1.0 sha256:8195f726b717be05397749efe1b26035ba9011138590f4564cb15a29ca7eafd7 registry foundation
-package dbus 0.1.0 sha256:d4a588db9b4495b460ee837e5c09aecfd42eab4f453927000b8a888deab86cee registry foundation
-package linux 0.1.8 sha256:5d19da2bf3a97eb3c18c367865666678a991efc77d320d0c5a2dcb4dab284038 registry foundation
+package busservice 0.1.18 sha256:a3706b028000340d348800f3f10ed89b9061939977410e3b2c61c7d64e1409b8 registry foundation
+package dbus 0.1.5 sha256:4a293f8a0a83c1b7ca9c9552c761ed0262fdcc1f66b1312820505d4a04635fe2 registry foundation
+package gvariant 0.1.0 sha256:6de2c087fd8ac6aabe8d37d7dd351dd8505e810bab2d8396795822b7928d3902 registry foundation
+package linux 0.1.48 sha256:846a42f63bad7f616ca014f0ae6982b6533c4b643cebb2b289f2f0b27afbd05f registry foundation
+package reals 0.1.4 sha256:ff4baa3e7e3e3c7e963f0d016fac9bfda77aea7fbc4105cd24ccb1773ed8786c registry foundation
 package sinty.locale 1.0.0 sha256:0c8b98318eaabfb15db4fa792daef8c088b9504a26cae3ba26249fd32fc24001 path ../core
-package texts 0.1.0 sha256:0212fd465b96d94f8032dd16d8c192bb70acbd899caaeab2119e73f44555d5ed registry foundation
+package texts 0.1.12 sha256:710e8f7967aab038677ca0b43d8e9c177cdc8e8055352593f8875a2b720a1ee4 registry foundation
 edge busservice dbus
 edge busservice linux
+edge busservice texts
+edge dbus gvariant
+edge gvariant reals
+edge gvariant texts
+edge linux texts
 edge sinty.locale linux
 edge sinty.locale texts
 edge sinty.localed busservice

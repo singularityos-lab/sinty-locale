@@ -1,9 +1,10 @@
 format foundation.lock/v1
 root sinty.localectl 1.0.0
 target linux
-package linux 0.1.8 sha256:5d19da2bf3a97eb3c18c367865666678a991efc77d320d0c5a2dcb4dab284038 registry foundation
+package linux 0.1.48 sha256:846a42f63bad7f616ca014f0ae6982b6533c4b643cebb2b289f2f0b27afbd05f registry foundation
 package sinty.locale 1.0.0 sha256:0c8b98318eaabfb15db4fa792daef8c088b9504a26cae3ba26249fd32fc24001 path ../core
-package texts 0.1.0 sha256:0212fd465b96d94f8032dd16d8c192bb70acbd899caaeab2119e73f44555d5ed registry foundation
+package texts 0.1.12 sha256:710e8f7967aab038677ca0b43d8e9c177cdc8e8055352593f8875a2b720a1ee4 registry foundation
+edge linux texts
 edge sinty.locale linux
 edge sinty.locale texts
 edge sinty.localectl linux
