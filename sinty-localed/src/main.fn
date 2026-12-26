@@ -6,6 +6,7 @@ import linux
 import sinty.locale
 import std.env
 import std.io
+import std.text
 
 fn fatal(message String) i32 {
     // Nothing can be done about a standard error that is closed.
@@ -60,7 +61,18 @@ fn connect() Result<own busservice.Bus, busservice.Error> {
     .Err(.Io)
 }
 
+// Reads `--state DIR`, the directory that holds the writable settings.
+fn stateOption(args [String]) String {
+    var next = false
+    for value in args {
+        if next return text.Copy(value)
+        next = value == "--state"
+    }
+    ""
+}
+
 fn main(args [String]) i32 {
+    const state = stateOption(args)
     const opened = connect()
     var bus = match opened {
         Ok(found): found
@@ -82,7 +94,7 @@ fn main(args [String]) i32 {
     if !primary {
         return fatal(busName() + " already owned (systemd-localed running?) - not starting")
     }
-    const system = locale.NewSystem()
+    const system = locale.SystemIn(state)
     while true {
         const arrived = bus.AwaitCall()
         match arrived {

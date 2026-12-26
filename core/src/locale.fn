@@ -41,6 +41,8 @@ struct System {
     // Names a directory to look for every file under; empty on a running
     // system.
     Root String
+    // Names the directory that holds the writable settings.
+    State String
     // Lists the installed locales instead of reading them from the
     // system, when `Listed` is set.
     Available texts.List
@@ -52,7 +54,17 @@ struct System {
 
 // Creates the settings of the running system.
 fn NewSystem() System {
-    System { Root = "" Available = texts.NewList() Listed = false Loader = "" }
+    SystemIn("")
+}
+
+// Creates the settings of the running system, with the writable ones in
+// `state`, or in `StateDir` when it is empty.
+fn SystemIn(state String) System {
+    var folder = StateDir()
+    if state != "" {
+        folder = text.Copy(state)
+    }
+    System { Root = "" State = $folder Available = texts.NewList() Listed = false Loader = "" }
 }
 
 // The names and values read from a settings file, in the order read.
@@ -433,12 +445,12 @@ methods System {
 
     // Names the file that holds the system locale.
     fn LocaleFile(self) String {
-        self.path(StateDir() + "/locale.conf")
+        self.path(self.State + "/locale.conf")
     }
 
     // Names the file that holds the keyboard.
     fn KeyboardFile(self) String {
-        self.path(StateDir() + "/vconsole.conf")
+        self.path(self.State + "/vconsole.conf")
     }
 
     fn read(self, state String, fallback String) settings {
